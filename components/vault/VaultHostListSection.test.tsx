@@ -34,6 +34,7 @@ import {
 } from "../ui/context-menu.tsx";
 import { cn } from "../../lib/utils.ts";
 import {
+  buildVaultTreeGroupBreadcrumb,
   getVaultTreeAutoExpandKey,
   VaultHostListSection,
 } from "./VaultHostListSection.tsx";
@@ -95,6 +96,7 @@ type RenderHostListOptions = {
   showRecentHosts?: boolean;
   selectedGroupPaths?: Set<string>;
   selectedHostIds?: Set<string>;
+  shouldHideEmptyRootHostsSection?: boolean;
   sortMode?: string;
   treeViewGroupTree?: GroupNode[];
   treeViewHosts?: Host[];
@@ -113,6 +115,7 @@ const renderHostList = ({
   showRecentHosts = false,
   selectedGroupPaths = new Set<string>(),
   selectedHostIds = new Set<string>(),
+  shouldHideEmptyRootHostsSection = false,
   sortMode = "az",
   treeViewGroupTree = [],
   treeViewHosts = [],
@@ -185,7 +188,7 @@ const renderHostList = ({
       setNewFolderName: noop,
       setSelectedGroupPath: noop,
       setTargetParentPath: noop,
-      shouldHideEmptyRootHostsSection: false,
+      shouldHideEmptyRootHostsSection,
       showRecentHosts,
       sortMode,
       splitViewGridStyle: undefined,
@@ -204,6 +207,8 @@ const renderHostList = ({
         togglePath: noop,
         expandAll: noop,
         collapseAll: noop,
+        expandPaths: noop,
+        collapsePaths: noop,
       },
       treeViewGroupTree,
       treeViewHosts,
@@ -287,6 +292,131 @@ test("VaultHostListSection keeps list edit actions beside host labels in all lis
   assertGridHostPlacement(gridMarkup, pinnedHost);
   assertGridHostPlacement(gridMarkup, recentHost);
   assertGridHostPlacement(gridMarkup, mainHost);
+});
+
+test("VaultHostListSection keeps the tree group filter tags below the fixed hosts header", () => {
+  const markup = renderHostList({
+    viewMode: "tree",
+    displayedGroups: [],
+    treeViewGroupTree: [
+      {
+        name: "Production",
+        path: "production",
+        children: {},
+        hosts: [mainHost],
+        totalHostCount: 4,
+      },
+      {
+        name: "Staging",
+        path: "staging",
+        children: {},
+        hosts: [],
+        totalHostCount: 2,
+      },
+    ],
+    treeViewHosts: [mainHost],
+  });
+
+  const headerIndex = markup.indexOf('data-vault-host-header="true"');
+  const scrollIndex = markup.indexOf('data-section="vault-host-list"');
+  const expandIndex = markup.indexOf('aria-label="vault.tree.expandAll"');
+  const allTagIndex = markup.indexOf("vault.tree.groupFilterAll");
+
+  assert.ok(headerIndex >= 0);
+  assert.ok(scrollIndex > headerIndex);
+  assert.doesNotMatch(markup, /class="[^"]*sticky[^"]*top-0/);
+  assert.ok(expandIndex > headerIndex);
+  assert.ok(allTagIndex > expandIndex);
+  assert.ok(markup.indexOf("vault.tree.groupFilterAll") >= 0);
+  assert.ok(markup.indexOf("Production") >= 0);
+  assert.ok(markup.indexOf("Staging") >= 0);
+  assert.match(markup, /aria-label="vault.tree.collapseAll"/);
+  // The old inline controls row is gone.
+  assert.doesNotMatch(markup, /vault\.tree\.expandAll<\/span>|vault\.tree\.collapseAll<\/span>/);
+
+  const productionTag = markup.slice(
+    markup.indexOf('data-vault-tree-tag="production"'),
+    markup.indexOf("</button>", markup.indexOf('data-vault-tree-tag="production"')),
+  );
+  assert.doesNotMatch(productionTag, />4</);
+});
+
+test("VaultHostListSection builds a breadcrumb label for nested group selections", () => {
+  const tree: GroupNode = {
+    name: "MIX4",
+    path: "mix4",
+    hosts: [],
+    children: {
+      mss: {
+        name: "MSS & OCMOMP",
+        path: "mix4/mss",
+        hosts: [],
+        children: {},
+      },
+      srv: {
+        name: "172-MSSv50",
+        path: "mix4/srv",
+        hosts: [],
+        children: {
+          nested: {
+            name: "Nested",
+            path: "mix4/srv/nested",
+            hosts: [],
+            children: {},
+          },
+        },
+      },
+    },
+  };
+
+  const groups = [tree];
+  assert.equal(
+    buildVaultTreeGroupBreadcrumb(groups, "mix4/srv"),
+    "MIX4 > 172-MSSv50",
+  );
+  assert.equal(
+    buildVaultTreeGroupBreadcrumb(groups, "mix4/srv/nested"),
+    "MIX4 > 172-MSSv50 > Nested",
+  );
+  assert.equal(buildVaultTreeGroupBreadcrumb(groups, "mix4"), null);
+  assert.equal(buildVaultTreeGroupBreadcrumb(groups, "missing/child"), null);
+});
+
+test("VaultHostListSection uses the shared group tabs in list and grid views", () => {
+  const treeViewGroupTree: GroupNode[] = [{
+    name: "Production",
+    path: "production",
+    children: {},
+    hosts: [mainHost],
+    totalHostCount: 1,
+  }];
+
+  for (const viewMode of ["list", "grid"] as const) {
+    const markup = renderHostList({
+      viewMode,
+      displayedGroups: [],
+      treeViewGroupTree,
+      treeViewHosts: [mainHost],
+    });
+
+    const headerIndex = markup.indexOf('data-vault-host-header="true"');
+    assert.ok(headerIndex >= 0);
+    assert.ok(markup.indexOf('data-vault-tree-tag="production"') > headerIndex);
+    assert.doesNotMatch(markup, /vault\.hosts\.allHosts/);
+  }
+});
+
+test("VaultHostListSection keeps the hosts header when root hosts are hidden", () => {
+  const markup = renderHostList({
+    viewMode: "list",
+    displayedGroups: [group],
+    displayedHosts: [],
+    visibleDisplayedHosts: [],
+    shouldHideEmptyRootHostsSection: true,
+  });
+
+  assert.match(markup, /data-vault-host-header="true"/);
+  assert.match(markup, /class="[^"]*min-h-9[^"]*"/);
 });
 
 test("VaultHostListSection keeps grouped host edit actions beside labels without changing grid", () => {

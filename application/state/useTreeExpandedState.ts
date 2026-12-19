@@ -40,6 +40,32 @@ export const useTreeExpandedState = (storageKey: string) => {
     setExpandedPaths(new Set());
   }, []);
 
+  /**
+   * Expands the given paths without touching the expansion state of any
+   * other group, so switching back to a wider scope keeps the previous
+   * state of the groups that stayed hidden.
+   */
+  const expandPaths = useCallback((paths: string[]) => {
+    setExpandedPaths((current) => {
+      const next = new Set(current);
+      paths.forEach((path) => next.add(path));
+      return next;
+    });
+  }, []);
+
+  /**
+   * Collapses the given paths without touching the expansion state of any
+   * other group.
+   */
+  const collapsePaths = useCallback((paths: string[]) => {
+    setExpandedPaths((current) => {
+      if (paths.length === 0) return current;
+      const next = new Set(current);
+      paths.forEach((path) => next.delete(path));
+      return next;
+    });
+  }, []);
+
   const ensurePathExpanded = useCallback((path: string) => {
     setExpandedPaths((current) => {
       if (current.has(path)) return current;
@@ -54,6 +80,8 @@ export const useTreeExpandedState = (storageKey: string) => {
     togglePath,
     expandAll,
     collapseAll,
+    expandPaths,
+    collapsePaths,
     ensurePathExpanded,
   };
 };

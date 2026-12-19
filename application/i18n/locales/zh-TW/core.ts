@@ -834,6 +834,7 @@ Vaults 分頁維持扁平，不使用這塊背景。
   'vault.view.grid': '網格',
   'vault.view.list': '列表',
   'vault.view.tree': '樹形',
+  'vault.tree.groupFilterAll': '全部',
   'vault.tree.expandAll': '展開全部',
   'vault.tree.collapseAll': '摺疊全部',
   'vault.hosts.newHost': '新增主機',

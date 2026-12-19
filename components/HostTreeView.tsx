@@ -1,5 +1,5 @@
 import { compareHostAddresses } from "../domain/hostAddressSort";
-import { CheckSquare, Edit2, FileSymlink, Server, Square, Expand, Minimize2 } from 'lucide-react';
+import { CheckSquare, Edit2, FileSymlink, Server, Square } from 'lucide-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../application/i18n/I18nProvider';
@@ -37,7 +37,6 @@ import { HostTreeGroupContextMenuContent, HostTreeHostContextMenuContent } from 
 import { ContextMenu, ContextMenuTrigger } from './ui/context-menu';
 import { DistroAvatar } from './DistroAvatar';
 import { HostNotesIndicator } from './host/HostNotesIndicator';
-import { Button } from './ui/button';
 import { handleVaultHostDropToGroup } from './vault/vaultReorderDrag';
 import { beginVaultHostCardDrag } from './vault/vaultHostDragImage';
 import { VaultTreeGroupRow, VaultTreeItemRow } from './vault/VaultTreeRow';
@@ -219,6 +218,90 @@ export function buildVisibleHostTreeItems({
   return items;
 }
 
+const findHostTreeGroupNode = (
+  nodes: GroupNode[],
+  path: string,
+): GroupNode | null => {
+  for (const node of nodes) {
+    if (node.path === path) return node;
+    const child = findHostTreeGroupNode(Object.values(node.children ?? {}) as GroupNode[], path);
+    if (child) return child;
+  }
+  return null;
+};
+
+export function buildVisibleHostSubtreeItems({
+  groupTree,
+  selectedGroupPath,
+  expandedPaths,
+  sortMode,
+  groupConfigs,
+}: {
+  groupTree: GroupNode[];
+  selectedGroupPath: string;
+  expandedPaths: Set<string>;
+  sortMode: HostTreeSortMode;
+  groupConfigs: GroupConfig[];
+}): VisibleHostTreeItem[] {
+  const selectedNode = findHostTreeGroupNode(groupTree, selectedGroupPath);
+  if (!selectedNode) return [];
+
+  const items: VisibleHostTreeItem[] = [];
+  const orderByPath = sortMode === 'manual' ? buildHostTreeGroupOrder(groupConfigs) : undefined;
+  const visitChildren = (node: GroupNode, depth: number) => {
+    const childGroups = sortHostTreeGroups(
+      Object.values(node.children ?? {}) as GroupNode[],
+      sortMode,
+      orderByPath,
+    );
+    const childHosts = sortHostTreeHosts(node.hosts, sortMode);
+    const siblingSetSize = childGroups.length + childHosts.length;
+    childGroups.forEach((child, index) => {
+      items.push({
+        kind: 'group',
+        key: `group:${child.path}`,
+        depth,
+        node: child,
+        posInSet: index + 1,
+        setSize: siblingSetSize,
+      });
+      if (expandedPaths.has(child.path)) {
+        visitChildren(child, depth + 1);
+      }
+    });
+    childHosts.forEach((host, index) => {
+      items.push({
+        kind: 'host',
+        key: `host:${host.id}`,
+        depth,
+        host,
+        posInSet: childGroups.length + index + 1,
+        setSize: siblingSetSize,
+      });
+    });
+  };
+
+  visitChildren(selectedNode, 0);
+  return items;
+}
+
+const collectHostTreeGroupPaths = (
+  nodes: GroupNode[],
+  includeRoots = true,
+): string[] => {
+  const paths: string[] = [];
+  const visit = (items: GroupNode[], includeSelf: boolean) => {
+    items.forEach((node) => {
+      if (includeSelf) paths.push(node.path);
+      visit(Object.values(node.children ?? {}) as GroupNode[], true);
+    });
+  };
+  visit(nodes, includeRoots);
+  return paths;
+};
+
+const EMPTY_EXPANDED_PATHS: Set<string> = new Set<string>();
+
 export function useHostTreeExpandedPaths({
   persistentExpandedPaths,
   allGroupPaths,
@@ -226,6 +309,8 @@ export function useHostTreeExpandedPaths({
   onTogglePath,
   onExpandAll,
   onCollapseAll,
+  onExpandPaths,
+  onCollapsePaths,
 }: {
   persistentExpandedPaths: Set<string>;
   allGroupPaths: string[];
@@ -233,6 +318,8 @@ export function useHostTreeExpandedPaths({
   onTogglePath: (path: string) => void;
   onExpandAll: (paths: string[]) => void;
   onCollapseAll: () => void;
+  onExpandPaths?: (paths: string[]) => void;
+  onCollapsePaths?: (paths: string[]) => void;
 }) {
   const [temporaryExpandedPaths, setTemporaryExpandedPaths] = useState<Set<string> | null>(null);
   const lastAutoExpandGroupsKeyRef = useRef<string | undefined>(undefined);
@@ -283,23 +370,49 @@ export function useHostTreeExpandedPaths({
     if (temporaryExpandedPaths === null) onCollapseAll();
     else setTemporaryExpandedPaths(new Set());
   }, [onCollapseAll, temporaryExpandedPaths]);
+  const expandPaths = useCallback((paths: string[]) => {
+    if (temporaryExpandedPaths === null) {
+      onExpandPaths?.(paths);
+      return;
+    }
+    setTemporaryExpandedPaths((current) => new Set([
+      ...(current ?? []),
+      ...paths,
+    ]));
+  }, [onExpandPaths, temporaryExpandedPaths]);
+  const collapsePaths = useCallback((paths: string[]) => {
+    if (temporaryExpandedPaths === null) {
+      onCollapsePaths?.(paths);
+      return;
+    }
+    setTemporaryExpandedPaths((current) => {
+      const next = new Set(current ?? []);
+      paths.forEach((path) => next.delete(path));
+      return next;
+    });
+  }, [onCollapsePaths, temporaryExpandedPaths]);
 
   return {
     expandedPaths: temporaryExpandedPaths ?? persistentExpandedPaths,
     togglePath,
     expandAll,
     collapseAll,
+    expandPaths,
+    collapsePaths,
   };
 }
 
 interface HostTreeViewProps {
   groupTree: GroupNode[];
   hosts: Host[];
+  selectedGroupPath?: string | null;
   sortMode?: HostTreeSortMode;
   expandedPaths?: Set<string>;
   onTogglePath?: (path: string) => void;
   onExpandAll?: (paths: string[]) => void;
   onCollapseAll?: () => void;
+  onExpandPaths?: (paths: string[]) => void;
+  onCollapsePaths?: (paths: string[]) => void;
   onConnect: (host: Host) => void;
   onConnectRemoteDesktop?: (host: Host, protocol: RemoteDesktopProtocol) => void;
   onOpenSystemRemoteDesktop?: (host: Host, protocol: RemoteDesktopProtocol) => void;
@@ -336,6 +449,11 @@ interface HostTreeViewProps {
   groupConfigs?: GroupConfig[];
   scrollRef?: React.RefObject<HTMLDivElement | null>;
   autoExpandGroupsKey?: string;
+}
+
+export interface HostTreeViewHandle {
+  expandAll: () => void;
+  collapseAll: () => void;
 }
 
 interface TreeNodeProps {
@@ -991,14 +1109,17 @@ const HostTreeItem: React.FC<HostTreeItemProps> = ({
   );
 };
 
-const HostTreeViewInner: React.FC<HostTreeViewProps> = ({
+const HostTreeViewInner = React.forwardRef<HostTreeViewHandle, HostTreeViewProps>(function HostTreeViewInner({
   groupTree,
   hosts,
+  selectedGroupPath,
   sortMode = 'az',
   expandedPaths: externalExpandedPaths,
   onTogglePath: externalOnTogglePath,
   onExpandAll: externalOnExpandAll,
   onCollapseAll: externalOnCollapseAll,
+  onExpandPaths: externalOnExpandPaths,
+  onCollapsePaths: externalOnCollapsePaths,
   onConnect,
   onConnectRemoteDesktop,
   onOpenSystemRemoteDesktop,
@@ -1035,7 +1156,7 @@ const HostTreeViewInner: React.FC<HostTreeViewProps> = ({
   groupConfigs = [],
   scrollRef,
   autoExpandGroupsKey,
-}) => {
+}, ref) {
   const { t } = useI18n();
   const treeSortMode = sortMode as HostTreeSortMode;
   const inlineEdit = useHostTreeInlineGroupEdit();
@@ -1077,13 +1198,20 @@ const HostTreeViewInner: React.FC<HostTreeViewProps> = ({
 
   const allGroupPaths = useMemo(() => getAllGroupPaths(groupTree), [groupTree]);
   const persistentExpandedPaths = externalExpandedPaths || localTreeState.expandedPaths;
-  const { expandedPaths, togglePath, expandAll, collapseAll } = useHostTreeExpandedPaths({
+  const {
+    expandedPaths,
+    togglePath,
+    expandPaths,
+    collapsePaths,
+  } = useHostTreeExpandedPaths({
     persistentExpandedPaths,
     allGroupPaths,
     autoExpandGroupsKey,
     onTogglePath: persistentTogglePath,
     onExpandAll: persistentExpandAll,
     onCollapseAll: persistentCollapseAll,
+    onExpandPaths: externalOnExpandPaths || localTreeState.expandPaths,
+    onCollapsePaths: externalOnCollapsePaths || localTreeState.collapsePaths,
   });
 
   const groupDefaultsByPath = useMemo(() => {
@@ -1101,25 +1229,106 @@ const HostTreeViewInner: React.FC<HostTreeViewProps> = ({
     return defaultsByPath;
   }, [allGroupPaths, groupConfigs, hosts]);
 
-  const handleExpandAll = () => {
-    expandAll(allGroupPaths);
-  };
+  const selectedSubtreeNode = useMemo(
+    () => (selectedGroupPath ? findHostTreeGroupNode(groupTree, selectedGroupPath) : null),
+    [groupTree, selectedGroupPath],
+  );
+  const scopedGroupPaths = useMemo(() => (
+    selectedSubtreeNode
+      ? collectHostTreeGroupPaths(Object.values(selectedSubtreeNode.children ?? {}) as GroupNode[])
+      : allGroupPaths
+  ), [allGroupPaths, selectedSubtreeNode]);
 
-  const handleCollapseAll = () => {
-    collapseAll();
-  };
+  const isSubtreeView = Boolean(selectedGroupPath && selectedSubtreeNode);
+
+  // Drilling into a group keeps its own expansion state, so the groups hidden
+  // behind the filter keep whatever state the user left them in.
+  const [subtreeExpansion, setSubtreeExpansion] = useState<{
+    path: string | null;
+    paths: Set<string>;
+  }>({ path: null, paths: new Set<string>() });
+
+  // Leaving a group resets its local expansion so the next visit starts with
+  // the second level collapsed again.
+  useEffect(() => {
+    if (selectedGroupPath) return;
+    setSubtreeExpansion((current) => (
+      current.path === null ? current : { path: null, paths: new Set<string>() }
+    ));
+  }, [selectedGroupPath]);
+
+  const isLocalSubtreeMode = isSubtreeView && !autoExpandGroupsKey;
+  const subtreeExpandedPaths = subtreeExpansion.path === selectedGroupPath
+    ? subtreeExpansion.paths
+    : EMPTY_EXPANDED_PATHS;
+
+  const effectiveExpandedPaths = isLocalSubtreeMode ? subtreeExpandedPaths : expandedPaths;
+
+  const handleTogglePath = useCallback((path: string) => {
+    if (!isLocalSubtreeMode) {
+      togglePath(path);
+      return;
+    }
+    setSubtreeExpansion((current) => {
+      const base = current.path === selectedGroupPath ? current.paths : new Set<string>();
+      const next = new Set(base);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return { path: selectedGroupPath, paths: next };
+    });
+  }, [isLocalSubtreeMode, selectedGroupPath, togglePath]);
+
+  // Expanding or collapsing only touches the groups inside the current view.
+  const handleExpandAll = useCallback(() => {
+    if (isLocalSubtreeMode) {
+      setSubtreeExpansion({ path: selectedGroupPath, paths: new Set(scopedGroupPaths) });
+      return;
+    }
+    expandPaths(scopedGroupPaths);
+  }, [expandPaths, isLocalSubtreeMode, scopedGroupPaths, selectedGroupPath]);
+
+  const handleCollapseAll = useCallback(() => {
+    if (isLocalSubtreeMode) {
+      setSubtreeExpansion({ path: selectedGroupPath, paths: new Set<string>() });
+      return;
+    }
+    collapsePaths(scopedGroupPaths);
+  }, [collapsePaths, isLocalSubtreeMode, scopedGroupPaths, selectedGroupPath]);
+
+  React.useImperativeHandle(ref, () => ({
+    expandAll: handleExpandAll,
+    collapseAll: handleCollapseAll,
+  }), [handleCollapseAll, handleExpandAll]);
 
   const ungroupedHosts = useMemo(
     () => hosts.filter((host) => !host.group || host.group === ''),
     [hosts],
   );
-  const visibleTreeItems = useMemo(() => buildVisibleHostTreeItems({
-    groupTree,
-    ungroupedHosts,
-    expandedPaths,
-    sortMode: treeSortMode,
+  const visibleTreeItems = useMemo(() => (
+    selectedGroupPath && selectedSubtreeNode
+      ? buildVisibleHostSubtreeItems({
+        groupTree,
+        selectedGroupPath,
+        expandedPaths: effectiveExpandedPaths,
+        sortMode: treeSortMode,
+        groupConfigs,
+      })
+      : buildVisibleHostTreeItems({
+        groupTree,
+        ungroupedHosts,
+        expandedPaths: effectiveExpandedPaths,
+        sortMode: treeSortMode,
+        groupConfigs,
+      })
+  ), [
+    effectiveExpandedPaths,
     groupConfigs,
-  }), [expandedPaths, groupConfigs, groupTree, treeSortMode, ungroupedHosts]);
+    groupTree,
+    selectedGroupPath,
+    selectedSubtreeNode,
+    treeSortMode,
+    ungroupedHosts,
+  ]);
 
   const treeRef = useRef<HTMLDivElement>(null);
   const pendingTreeFocusKeyRef = useRef<string | null>(null);
@@ -1232,7 +1441,7 @@ const HostTreeViewInner: React.FC<HostTreeViewProps> = ({
       if (!isGroup || !isExpandable) return;
       event.preventDefault();
       if (!isExpanded && groupPath) {
-        togglePath(groupPath);
+        handleTogglePath(groupPath);
         return;
       }
       const child = visibleTreeItems[index + 1];
@@ -1244,7 +1453,7 @@ const HostTreeViewInner: React.FC<HostTreeViewProps> = ({
 
     event.preventDefault();
     if (isGroup && isExpandable && isExpanded && groupPath) {
-      togglePath(groupPath);
+      handleTogglePath(groupPath);
       return;
     }
     for (let parentIndex = index - 1; parentIndex >= 0; parentIndex -= 1) {
@@ -1254,34 +1463,10 @@ const HostTreeViewInner: React.FC<HostTreeViewProps> = ({
         return;
       }
     }
-  }, [focusTreeItem, togglePath, treeItemIndexByKey, visibleTreeItems]);
+  }, [focusTreeItem, handleTogglePath, treeItemIndexByKey, visibleTreeItems]);
 
   return (
     <div className="space-y-1" onPointerDownCapture={handleTreePointerDownCapture}>
-      {/* Expand/Collapse controls */}
-      {groupTree.length > 0 && (
-        <div className="flex items-center gap-2 mb-3 pb-2 border-b border-border/30">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={handleExpandAll}
-            className="h-7 px-2 text-xs"
-          >
-            <Expand size={12} className="mr-1" />
-            {t("vault.tree.expandAll")}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={handleCollapseAll}
-            className="h-7 px-2 text-xs"
-          >
-            <Minimize2 size={12} className="mr-1" />
-            {t("vault.tree.collapseAll")}
-          </Button>
-        </div>
-      )}
-
       <div
         ref={treeRef}
         className="relative min-w-0"
@@ -1310,8 +1495,8 @@ const HostTreeViewInner: React.FC<HostTreeViewProps> = ({
                 node={item.node}
                 depth={item.depth}
                 sortMode={sortMode}
-                expandedPaths={expandedPaths}
-                onToggle={togglePath}
+                expandedPaths={effectiveExpandedPaths}
+                onToggle={handleTogglePath}
                 onConnect={onConnect}
                 onConnectRemoteDesktop={onConnectRemoteDesktop}
                 onOpenSystemRemoteDesktop={onOpenSystemRemoteDesktop}
@@ -1391,7 +1576,7 @@ const HostTreeViewInner: React.FC<HostTreeViewProps> = ({
       </div>
       
       {/* Empty state */}
-      {ungroupedHosts.length === 0 && groupTree.length === 0 && (
+      {visibleTreeItems.length === 0 && (
         <div className="text-center py-12 text-muted-foreground">
           <Server size={48} className="mx-auto mb-4 opacity-50" />
           <p className="text-sm">{t("vault.hosts.empty")}</p>
@@ -1399,16 +1584,19 @@ const HostTreeViewInner: React.FC<HostTreeViewProps> = ({
       )}
     </div>
   );
-};
+});
 
 function hostTreeViewAreEqual(prev: HostTreeViewProps, next: HostTreeViewProps): boolean {
   return prev.groupTree === next.groupTree
     && prev.hosts === next.hosts
+    && prev.selectedGroupPath === next.selectedGroupPath
     && prev.sortMode === next.sortMode
     && prev.expandedPaths === next.expandedPaths
     && prev.onTogglePath === next.onTogglePath
     && prev.onExpandAll === next.onExpandAll
     && prev.onCollapseAll === next.onCollapseAll
+    && prev.onExpandPaths === next.onExpandPaths
+    && prev.onCollapsePaths === next.onCollapsePaths
     && prev.onConnect === next.onConnect
     && prev.onConnectRemoteDesktop === next.onConnectRemoteDesktop
     && prev.onOpenSystemRemoteDesktop === next.onOpenSystemRemoteDesktop
