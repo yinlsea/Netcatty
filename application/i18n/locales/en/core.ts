@@ -1281,6 +1281,7 @@ Highlight the focused split pane:
   'vault.view.grid': 'Grid',
   'vault.view.list': 'List',
   'vault.view.tree': 'Tree',
+  'vault.tree.groupFilterAll': 'All',
   'vault.tree.expandAll': 'Expand All',
   'vault.tree.collapseAll': 'Collapse All',
   'vault.hosts.newHost': 'New Host',

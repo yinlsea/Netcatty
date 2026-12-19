@@ -6,6 +6,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 
 import type { GroupConfig, GroupNode, Host } from "../types.ts";
 import {
+  buildVisibleHostSubtreeItems,
   buildVisibleHostTreeItems,
   getHostTreeDisplayDetails,
   HostTreeView,
@@ -300,6 +301,139 @@ test("HostTreeView flattens only expanded group descendants", () => {
     }).map((item) => item.key),
     ["group:production", "host:child-host", "host:host-1"],
   );
+});
+
+test("HostTreeView subtree listing starts at the second level and hides the group row", () => {
+  const productionHost = { ...baseHost, id: "prod-host", group: "production" };
+  const eastHost = { ...baseHost, id: "east-host", group: "production/east" };
+  const groupTree: GroupNode[] = [{
+    name: "Production",
+    path: "production",
+    hosts: [productionHost],
+    children: {
+      east: {
+        name: "East",
+        path: "production/east",
+        hosts: [eastHost],
+        children: {},
+      },
+    },
+  }];
+
+  assert.deepEqual(
+    buildVisibleHostSubtreeItems({
+      groupTree,
+      selectedGroupPath: "production",
+      expandedPaths: new Set(),
+      sortMode: "az",
+      groupConfigs: [],
+    }).map((item) => item.key),
+    ["group:production/east", "host:prod-host"],
+  );
+  assert.deepEqual(
+    buildVisibleHostSubtreeItems({
+      groupTree,
+      selectedGroupPath: "production",
+      expandedPaths: new Set(["production/east"]),
+      sortMode: "az",
+      groupConfigs: [],
+    }).map((item) => item.key),
+    ["group:production/east", "host:east-host", "host:prod-host"],
+  );
+});
+
+test("HostTreeView renders only the selected group subtree", () => {
+  installLocalStorageMock();
+  const productionHost = { ...baseHost, id: "prod-host", group: "production" };
+  const stagingHost = { ...baseHost, id: "staging-host", group: "staging" };
+  const markup = renderToStaticMarkup(
+    <HostTreeView
+      groupTree={[
+        {
+          name: "Production",
+          path: "production",
+          children: {},
+          hosts: [productionHost],
+        },
+        {
+          name: "Staging",
+          path: "staging",
+          children: {},
+          hosts: [stagingHost],
+        },
+      ]}
+      hosts={[productionHost, stagingHost]}
+      selectedGroupPath="production"
+      expandedPaths={new Set()}
+      onTogglePath={() => undefined}
+      onConnect={() => undefined}
+      onEditHost={() => undefined}
+      onDuplicateHost={() => undefined}
+      onDeleteHost={() => undefined}
+      onCopyCredentials={() => undefined}
+      onNewGroup={() => undefined}
+      onRenameGroup={() => undefined}
+      onEditGroup={() => undefined}
+      onDeleteGroup={() => undefined}
+      moveHostToGroup={() => undefined}
+      moveGroup={() => undefined}
+    />,
+  );
+
+  assert.match(markup, /data-host-id="prod-host"/);
+  assert.doesNotMatch(markup, /data-host-id="staging-host"/);
+  assert.doesNotMatch(markup, /data-group-path="production"/);
+});
+
+test("HostTreeView scoped expand and collapse keep other groups untouched", async () => {
+  installLocalStorageMock();
+  const expandedPaths = new Set<string>(["production"]);
+  const expandedCalls: string[][] = [];
+  const collapsedCalls: string[][] = [];
+  let renderer: ReactTestRenderer | null = null;
+  let scopedExpand: (paths: string[]) => void = () => undefined;
+  let scopedCollapse: (paths: string[]) => void = () => undefined;
+  const Probe = () => {
+    const state = useHostTreeExpandedPaths({
+      persistentExpandedPaths: expandedPaths,
+      allGroupPaths: ["production", "production/east", "staging"],
+      onTogglePath: () => undefined,
+      onExpandAll: () => undefined,
+      onCollapseAll: () => undefined,
+      onExpandPaths: (paths) => expandedCalls.push(paths),
+      onCollapsePaths: (paths) => collapsedCalls.push(paths),
+    });
+    scopedExpand = state.expandPaths;
+    scopedCollapse = state.collapsePaths;
+    return null;
+  };
+
+  const actEnvironment = globalThis as typeof globalThis & {
+    IS_REACT_ACT_ENVIRONMENT?: boolean;
+  };
+  const previousActEnvironment = actEnvironment.IS_REACT_ACT_ENVIRONMENT;
+  actEnvironment.IS_REACT_ACT_ENVIRONMENT = true;
+
+  try {
+    await act(async () => {
+      renderer = create(React.createElement(Probe));
+    });
+
+    await act(async () => {
+      scopedExpand(["production/east"]);
+    });
+    await act(async () => {
+      scopedCollapse(["production/east"]);
+    });
+
+    assert.deepEqual(expandedCalls, [["production/east"]]);
+    assert.deepEqual(collapsedCalls, [["production/east"]]);
+  } finally {
+    await act(async () => {
+      renderer?.unmount();
+    });
+    actEnvironment.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
+  }
 });
 
 test("HostTreeView keeps an explicit collapsed state after search auto-expands groups", () => {

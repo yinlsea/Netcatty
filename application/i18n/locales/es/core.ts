@@ -1281,6 +1281,7 @@ Resalta el panel dividido enfocado:
   'vault.view.grid': 'Cuadrícula',
   'vault.view.list': 'Lista',
   'vault.view.tree': 'Árbol',
+  'vault.tree.groupFilterAll': 'Todos',
   'vault.tree.expandAll': 'Expandir todo',
   'vault.tree.collapseAll': 'Contraer todo',
   'vault.hosts.newHost': 'Nuevo host',

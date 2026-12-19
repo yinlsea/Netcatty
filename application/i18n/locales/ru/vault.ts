@@ -84,6 +84,7 @@ export const ruVaultMessages: Messages = {
   'vault.view.grid': 'Сетка',
   'vault.view.list': 'Список',
   'vault.view.tree': 'Дерево',
+  'vault.tree.groupFilterAll': 'Все',
   'vault.tree.expandAll': 'Развернуть все',
   'vault.tree.collapseAll': 'Свернуть все',
   'vault.hosts.newHost': 'Новый хост',

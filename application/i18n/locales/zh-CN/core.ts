@@ -834,6 +834,7 @@ Vaults 标签保持扁平，不使用这块背景。
   'vault.view.grid': '网格',
   'vault.view.list': '列表',
   'vault.view.tree': '树形',
+  'vault.tree.groupFilterAll': '全部',
   'vault.tree.expandAll': '展开全部',
   'vault.tree.collapseAll': '折叠全部',
   'vault.hosts.newHost': '新建主机',

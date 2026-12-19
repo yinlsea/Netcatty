@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React from "react";
+import { ChevronDown, ChevronRight, Expand, Minimize2 } from "lucide-react";
 import { HostNotesIndicator } from "../host/HostNotesIndicator";
 import {
   VirtualizedGroupedHostCollection,
@@ -12,7 +13,6 @@ import {
   getVaultDropPosition,
   hasVaultDragType,
   handleVaultHostDropToGroup,
-  handleVaultRootDrop,
   markVaultDropIndicator,
   useVaultGridLayoutAnimation,
 } from "./vaultReorderDrag";
@@ -26,9 +26,18 @@ import {
 } from "../../domain/hostClickBehavior";
 import type { GroupNode, Host } from "../../domain/models";
 import { VAULT_HOST_DRAG_IDS } from "../../domain/vaultHostDrag";
+import { cn } from "../../lib/utils";
 import { beginVaultHostCardDrag } from "./vaultHostDragImage";
 import { useVaultHostMarquee } from "./useVaultHostMarquee";
 import { VaultHostCard, type VaultHostCardPrimitives, type VaultHostCardSection } from "./VaultHostCard";
+import type { HostTreeViewHandle } from "../HostTreeView";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "../ui/tooltip";
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "../ui/popover";
 
 type VaultHostListSectionContext = Record<string, any>;
 
@@ -59,6 +68,216 @@ const EMPTY_HOST_ID_SET: ReadonlySet<string> = new Set();
 const noopSetMultiSelectMode = (_enabled: boolean) => {};
 const noopSetSelectedHostIds = (_ids: Set<string>) => {};
 
+const findGroupNodeByPath = (nodes: GroupNode[], path: string): GroupNode | null => {
+  for (const node of nodes) {
+    if (node.path === path) return node;
+    const child = findGroupNodeByPath(
+      Object.values(node.children ?? {}) as GroupNode[],
+      path,
+    );
+    if (child) return child;
+  }
+  return null;
+};
+
+export const buildVaultTreeGroupBreadcrumb = (
+  nodes: GroupNode[],
+  selectedPath: string | null,
+): string | null => {
+  if (!selectedPath) return null;
+  const parts = selectedPath.split("/").filter(Boolean);
+  if (parts.length <= 1) return null;
+  const names: string[] = [];
+  let currentPath = "";
+  for (const part of parts) {
+    currentPath = currentPath ? `${currentPath}/${part}` : part;
+    const node = findGroupNodeByPath(nodes, currentPath);
+    if (!node) return null;
+    names.push(node.name);
+  }
+  return names.join(" > ");
+};
+
+type VaultTreeGroupMenuProps = {
+  parent: GroupNode;
+  selectedGroupPath: string | null;
+  onSelect: (path: string) => void;
+  onClose: () => void;
+};
+
+const TREE_GROUP_OPEN_DELAY_MS = 120;
+const TREE_GROUP_CLOSE_DELAY_MS = 180;
+const TREE_GROUP_POPOVER_PADDING_PX = 4;
+
+function VaultTreeGroupPopoverContent(
+  props: React.ComponentProps<typeof PopoverContent>,
+): React.ReactElement {
+  const { children, ...contentProps } = props;
+  return (
+    <PopoverContent
+      {...contentProps}
+      onFocusOutside={(event) => event.preventDefault()}
+      onInteractOutside={(event) => {
+        const target = event.target;
+        if (target instanceof Element && target.closest('[data-vault-tree-menu="true"]')) {
+          event.preventDefault();
+        }
+      }}
+    >
+      <div data-vault-tree-menu="true" className="contents">
+        {children}
+      </div>
+    </PopoverContent>
+  );
+}
+
+function VaultTreeGroupMenu({
+  parent,
+  selectedGroupPath,
+  onSelect,
+  onClose,
+}: VaultTreeGroupMenuProps): React.ReactElement {
+  const children = Object.values(parent.children ?? {}) as GroupNode[];
+  const [openChildPath, setOpenChildPath] = React.useState<string | null>(null);
+  const openTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closeTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearOpenTimer = React.useCallback(() => {
+    if (openTimerRef.current) {
+      clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+  }, []);
+  const clearCloseTimer = React.useCallback(() => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+  const clearTimers = React.useCallback(() => {
+    clearOpenTimer();
+    clearCloseTimer();
+  }, [clearCloseTimer, clearOpenTimer]);
+
+  React.useEffect(() => clearTimers, [clearTimers]);
+
+  const scheduleOpenChild = React.useCallback((path: string) => {
+    clearCloseTimer();
+    clearOpenTimer();
+    openTimerRef.current = setTimeout(() => {
+      setOpenChildPath(path);
+      openTimerRef.current = null;
+    }, TREE_GROUP_OPEN_DELAY_MS);
+  }, [clearCloseTimer, clearOpenTimer]);
+
+  const scheduleCloseChild = React.useCallback(() => {
+    clearOpenTimer();
+    clearCloseTimer();
+    closeTimerRef.current = setTimeout(() => {
+      setOpenChildPath(null);
+      closeTimerRef.current = null;
+    }, TREE_GROUP_CLOSE_DELAY_MS);
+  }, [clearCloseTimer, clearOpenTimer]);
+
+  const cancelCloseChild = React.useCallback(() => {
+    clearCloseTimer();
+  }, [clearCloseTimer]);
+
+  if (children.length === 0) return <></>;
+  return (
+    <div className="flex flex-col gap-0.5">
+      {children.map((child) => {
+        const childHasChildren = Object.keys(child.children ?? {}).length > 0;
+        const isSelected = selectedGroupPath === child.path;
+        const isChildMenuOpen = openChildPath === child.path;
+        const rowClassName = cn(
+          "flex items-center rounded-md text-xs transition-colors",
+          isSelected
+            ? "bg-secondary text-foreground"
+            : "text-muted-foreground hover:bg-secondary/70 hover:text-foreground",
+        );
+        const selectChild = () => {
+          onSelect(child.path);
+          onClose();
+        };
+        const handlePointerEnter = () => {
+          if (childHasChildren) {
+            scheduleOpenChild(child.path);
+          } else {
+            scheduleCloseChild();
+          }
+        };
+        const handlePopoverOpenChange = (open: boolean) => {
+          clearTimers();
+          if (open) {
+            setOpenChildPath(child.path);
+            return;
+          }
+          setOpenChildPath((current) => (
+            current === child.path ? null : current
+          ));
+        };
+        return (
+          <Popover
+            key={child.path}
+            open={isChildMenuOpen}
+            onOpenChange={handlePopoverOpenChange}
+          >
+            <PopoverAnchor asChild>
+              <div
+                className={rowClassName}
+                onPointerEnter={handlePointerEnter}
+                onPointerLeave={() => {
+                  if (childHasChildren) scheduleCloseChild();
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={selectChild}
+                  className="min-w-0 flex-1 truncate px-2 py-1.5 text-left"
+                >
+                  {child.name}
+                </button>
+                {childHasChildren && (
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={child.name}
+                      aria-haspopup="menu"
+                      aria-expanded={isChildMenuOpen}
+                      className="flex h-7 w-6 shrink-0 items-center justify-center rounded-md hover:bg-secondary"
+                    >
+                      <ChevronRight size={13} />
+                    </button>
+                  </PopoverTrigger>
+                )}
+              </div>
+            </PopoverAnchor>
+            {childHasChildren && (
+              <VaultTreeGroupPopoverContent
+                side="right"
+                align="start"
+                alignOffset={-TREE_GROUP_POPOVER_PADDING_PX}
+                sideOffset={6}
+                className="w-56 p-1"
+                onPointerEnter={cancelCloseChild}
+                onPointerLeave={scheduleCloseChild}
+              >
+                <VaultTreeGroupMenu
+                  parent={child}
+                  selectedGroupPath={selectedGroupPath}
+                  onSelect={onSelect}
+                  onClose={onClose}
+                />
+              </VaultTreeGroupPopoverContent>
+            )}
+          </Popover>
+        );
+      })}
+    </div>
+  );
+}
+
 export function VaultHostListSection({ ctx }: { ctx: VaultHostListSectionContext }) {
   const { Badge, Boolean, Button, cancelInlineGroupEdit, CheckSquare, ClipboardCopy, Clock, cn, commitInlineGroupRename, ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger, Copy, displayedGroups, displayedHosts, DistroAvatar, Edit2, FileSymlink, FolderPlus, FolderTree, getDropTargetClasses, getEffectiveHostDistro, groupConfigs, groupedDisplayHosts, handleCopyCredentials, handleCopyHostname, handleDuplicateHost, handleEditGroupConfig, handleEditHost, handleHostConnect, handleOpenHostBrowser, hostClickBehavior: hostClickBehaviorProp, handleUnmanageGroup, hasHostsSidePanel, hostListScrollRef, HostTreeView, isHostsSectionActive, isMultiSelectMode, lastPinnedId, LayoutGrid, managedGroupPaths, moveGroup, moveHostToGroup, moveHostsToGroup, onConnectRemoteDesktop, onDeleteHost, onOpenSystemRemoteDesktop, Pin, pinnedHosts, Plug, recentHosts, reorderGroup, reorderHost, sanitizeHost, search, selectedGroupPath, selectedGroupPaths, selectedHostIds, selectedTags, sessionCount, setDeleteTargetPath, setDragOverDropTarget, setGroupDragOverDropTarget, setIsDeleteGroupOpen, setIsMultiSelectMode = noopSetMultiSelectMode, setIsNewFolderOpen, setLastPinnedId, setNewFolderName, setSelectedGroupPath, setSelectedHostIds = noopSetSelectedHostIds, setTargetParentPath, shouldHideEmptyRootHostsSection, showRecentHosts, sortMode, Square, Star, startInlineDeleteGroup, startInlineNewGroup, startInlineRenameGroup, t, toggleGroupSelection, toggleHostPinned, toggleHostSelection, Trash2, treeExpandedState, treeViewGroupTree, treeViewHosts, viewMode, visibleDisplayedHosts } = ctx;
   const hostClickBehavior: HostClickBehavior = hostClickBehaviorProp === 'select' ? 'select' : 'connect';
@@ -66,6 +285,13 @@ export function VaultHostListSection({ ctx }: { ctx: VaultHostListSectionContext
   const [draggingHostIds, setDraggingHostIds] = React.useState<ReadonlySet<string> | null>(null);
   const draggingHostIdRef = React.useRef<string | null>(null);
   const lastPreviewReorderRef = React.useRef<string | null>(null);
+  const treeViewRef = React.useRef<HostTreeViewHandle | null>(null);
+  const tagStripRef = React.useRef<HTMLDivElement | null>(null);
+  const tagRowRefs = React.useRef<
+    Map<string, React.MutableRefObject<HTMLDivElement | null>>
+  >(new Map());
+  const [openTreeTagPath, setOpenTreeTagPath] = React.useState<string | null>(null);
+  const [tagScrollEdges, setTagScrollEdges] = React.useState({ left: false, right: false });
   const prepareGridLayoutAnimation = useVaultGridLayoutAnimation(hostListScrollRef);
   const [focusedHostId, setFocusedHostId] = React.useState<string | null>(null);
   const [focusedGroupPath, setFocusedGroupPath] = React.useState<string | null>(null);
@@ -123,6 +349,82 @@ export function VaultHostListSection({ ctx }: { ctx: VaultHostListSectionContext
     setFocusedHostId(null);
     setFocusedGroupPath(null);
   }, [selectedGroupPath, viewMode, hostClickBehavior]);
+
+  const selectedTreeGroupNode = React.useMemo(
+    () => (selectedGroupPath
+      ? findGroupNodeByPath(treeViewGroupTree as GroupNode[], selectedGroupPath as string)
+      : null),
+    [selectedGroupPath, treeViewGroupTree],
+  );
+
+  // The tree tag row only lists the first level, so a deeper selection (kept
+  // from the list view) highlights the branch that contains it.
+  const activeTreeTagPath = React.useMemo(() => {
+    if (!selectedGroupPath) return null;
+    const topLevelPath = selectedGroupPath.split("/").filter((part) => part.length > 0)[0] ?? null;
+    if (!topLevelPath) return null;
+    const isTopLevel = (treeViewGroupTree as GroupNode[]).some(
+      (node) => node.path === topLevelPath,
+    );
+    return isTopLevel ? topLevelPath : null;
+  }, [selectedGroupPath, treeViewGroupTree]);
+
+  const selectedTreeGroupBreadcrumb = React.useMemo(
+    () => buildVaultTreeGroupBreadcrumb(
+      treeViewGroupTree as GroupNode[],
+      selectedGroupPath,
+    ),
+    [selectedGroupPath, treeViewGroupTree],
+  );
+
+  // The tree filter tag row only lists the groups that survive the current
+  // search and tag filters, so a selection that no longer exists falls back
+  // to "All" instead of showing an empty tree.
+  React.useEffect(() => {
+    if (viewMode !== "tree" || !selectedGroupPath) return;
+    if (!findGroupNodeByPath(treeViewGroupTree as GroupNode[], selectedGroupPath as string)) {
+      setSelectedGroupPath(null);
+    }
+  }, [selectedGroupPath, setSelectedGroupPath, treeViewGroupTree, viewMode]);
+
+  React.useEffect(() => {
+    if (viewMode !== "tree") setOpenTreeTagPath(null);
+  }, [viewMode]);
+
+  const updateTagScrollEdges = React.useCallback(() => {
+    const element = tagStripRef.current;
+    if (!element) {
+      setTagScrollEdges((current) => (
+        current.left || current.right ? { left: false, right: false } : current
+      ));
+      return;
+    }
+    const next = {
+      left: element.scrollLeft > 1,
+      right: element.scrollLeft + element.clientWidth < element.scrollWidth - 1,
+    };
+    setTagScrollEdges((current) => (
+      current.left === next.left && current.right === next.right ? current : next
+    ));
+  }, []);
+
+  React.useEffect(() => {
+    const element = tagStripRef.current;
+    updateTagScrollEdges();
+    if (!element) return;
+    const observer = new ResizeObserver(updateTagScrollEdges);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [updateTagScrollEdges, treeViewGroupTree, viewMode]);
+
+  React.useEffect(() => {
+    if (!activeTreeTagPath) return;
+    const activeTag = Array.from(
+      tagStripRef.current?.querySelectorAll<HTMLElement>("[data-vault-tree-tag]") ?? [],
+    ).find((element) => element.dataset.vaultTreeTag === activeTreeTagPath);
+    activeTag?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    updateTagScrollEdges();
+  }, [activeTreeTagPath, updateTagScrollEdges]);
 
   const {
     marqueeRect,
@@ -435,12 +737,223 @@ export function VaultHostListSection({ ctx }: { ctx: VaultHostListSectionContext
     </Button>
   );
 
-  return <div
+  return (
+    <div
+      className={cn(
+        "flex min-h-0 min-w-0 flex-1 flex-col",
+        !isHostsSectionActive && "hidden",
+      )}
+    >
+      <div
+        data-vault-host-header="true"
+        className="shrink-0 px-4"
+      >
+          <div className="flex min-h-9 items-center gap-2 border-b border-border/60 py-1.5">
+            <h3 className="shrink-0 text-sm font-semibold text-muted-foreground">
+              {t("vault.nav.hosts")}
+            </h3>
+            {viewMode === "tree" && (
+              <TooltipProvider delayDuration={200}>
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7"
+                        aria-label={t("vault.tree.expandAll")}
+                        onClick={() => treeViewRef.current?.expandAll()}
+                      >
+                        <Expand size={14} />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>{t("vault.tree.expandAll")}</TooltipContent>
+                  </Tooltip>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7"
+                        aria-label={t("vault.tree.collapseAll")}
+                        onClick={() => treeViewRef.current?.collapseAll()}
+                      >
+                        <Minimize2 size={14} />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>{t("vault.tree.collapseAll")}</TooltipContent>
+                  </Tooltip>
+                </div>
+              </TooltipProvider>
+            )}
+            {treeViewGroupTree.length > 0 && (
+              <div className="relative min-w-0 flex-1">
+                <div
+                  ref={tagStripRef}
+                  onScroll={updateTagScrollEdges}
+                  className="flex items-center gap-1 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedGroupPath(null);
+                      setOpenTreeTagPath(null);
+                    }}
+                    className={cn(
+                      "h-6 shrink-0 rounded-md px-2 text-xs font-medium transition-colors",
+                      !selectedGroupPath
+                        ? "bg-primary/15 text-primary"
+                        : "text-muted-foreground hover:bg-secondary/70 hover:text-foreground",
+                    )}
+                  >
+                    {t("vault.tree.groupFilterAll")}
+                  </button>
+                  {(treeViewGroupTree as GroupNode[]).map((node) => {
+                    const isActive = activeTreeTagPath === node.path;
+                    const hasChildren = viewMode === "tree"
+                      && Object.keys(node.children ?? {}).length > 0;
+                    const isMenuOpen = hasChildren && openTreeTagPath === node.path;
+                    const label = isActive && selectedTreeGroupBreadcrumb
+                      ? selectedTreeGroupBreadcrumb
+                      : node.name;
+                    const selectGroup = () => {
+                      setSelectedGroupPath(node.path);
+                      setOpenTreeTagPath(null);
+                    };
+                    let rowAnchorRef = tagRowRefs.current.get(node.path);
+                    if (!rowAnchorRef) {
+                      rowAnchorRef = { current: null };
+                      tagRowRefs.current.set(node.path, rowAnchorRef);
+                    }
+                    return (
+                      <ContextMenu key={node.path}>
+                        <ContextMenuTrigger asChild>
+                          <div
+                            ref={rowAnchorRef}
+                            className={cn(
+                              "flex h-6 shrink-0 items-center rounded-md text-xs transition-colors",
+                              isActive
+                                ? "bg-primary/15 text-primary"
+                                : "text-muted-foreground hover:bg-secondary/70 hover:text-foreground",
+                            )}
+                          >
+                            <button
+                              type="button"
+                              title={label}
+                              data-vault-tree-tag={node.path}
+                              onClick={selectGroup}
+                              className="h-full max-w-[240px] truncate rounded-l-md pl-2 pr-1 text-left"
+                            >
+                              {label}
+                            </button>
+                            {hasChildren && (
+                              <Popover
+                                open={isMenuOpen}
+                                onOpenChange={(open) => {
+                                  setOpenTreeTagPath((current) => {
+                                    if (open) return node.path;
+                                    return current === node.path ? null : current;
+                                  });
+                                }}
+                              >
+                                <PopoverTrigger asChild>
+                                  <button
+                                    type="button"
+                                    aria-label={node.name}
+                                    aria-haspopup="menu"
+                                    aria-expanded={isMenuOpen}
+                                    className="flex h-full shrink-0 items-center rounded-r-md pl-0.5 pr-1.5"
+                                  >
+                                    <ChevronDown
+                                      size={12}
+                                      className={cn(
+                                        "shrink-0 transition-transform",
+                                        isMenuOpen && "rotate-180",
+                                      )}
+                                    />
+                                  </button>
+                                </PopoverTrigger>
+                                <PopoverAnchor virtualRef={rowAnchorRef} />
+                                <VaultTreeGroupPopoverContent
+                                  align="start"
+                                  sideOffset={6}
+                                  className="w-56 p-1"
+                                >
+                                  <VaultTreeGroupMenu
+                                    parent={node}
+                                    selectedGroupPath={selectedGroupPath}
+                                    onSelect={setSelectedGroupPath}
+                                    onClose={() => setOpenTreeTagPath(null)}
+                                  />
+                                </VaultTreeGroupPopoverContent>
+                              </Popover>
+                            )}
+                          </div>
+                        </ContextMenuTrigger>
+                        <ContextMenuContent>
+                          <ContextMenuItem
+                            onClick={() => {
+                              setTargetParentPath(node.path);
+                              setNewFolderName("");
+                              setIsNewFolderOpen(true);
+                            }}
+                          >
+                            <FolderPlus className="mr-2 h-4 w-4" />
+                            {t("vault.groups.newSubgroup")}
+                          </ContextMenuItem>
+                          <ContextMenuItem
+                            onClick={() => handleEditGroupConfig(node.path)}
+                          >
+                            <Edit2 className="mr-2 h-4 w-4" />
+                            {t("vault.groups.settings")}
+                          </ContextMenuItem>
+                          <ContextMenuItem
+                            className="text-destructive focus:text-destructive"
+                            onClick={() => {
+                              setDeleteTargetPath(node.path);
+                              setIsDeleteGroupOpen(true);
+                            }}
+                          >
+                            <Trash2 className="mr-2 h-4 w-4" />
+                            {t("vault.groups.delete")}
+                          </ContextMenuItem>
+                        </ContextMenuContent>
+                      </ContextMenu>
+                    );
+                  })}
+                </div>
+                {tagScrollEdges.left && (
+                  <div className="pointer-events-none absolute inset-y-0 left-0 w-5 bg-gradient-to-r from-background to-transparent" />
+                )}
+                {tagScrollEdges.right && (
+                  <div className="pointer-events-none absolute inset-y-0 right-0 w-5 bg-gradient-to-l from-background to-transparent" />
+                )}
+              </div>
+            )}
+            <div className="ml-auto flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+              <span className={cn(viewMode === "tree" && "hidden md:inline")}>
+                {t("vault.hosts.header.entries", {
+                  count: viewMode === "tree"
+                    ? (selectedTreeGroupNode
+                      ? selectedTreeGroupNode.totalHostCount ?? selectedTreeGroupNode.hosts.length
+                      : treeViewHosts.length)
+                    : visibleDisplayedHosts.length,
+                })}
+              </span>
+              <div className={cn(
+                "rounded-md border border-border/70 bg-secondary/80 px-2 py-1 text-[11px]",
+                viewMode === "tree" && "hidden md:block",
+              )}>
+                {t("vault.hosts.header.live", { count: sessionCount })}
+              </div>
+            </div>
+          </div>
+      </div>
+      <div
           ref={hostListScrollRef}
           className={cn(
-            "relative flex-1 overflow-auto px-4 pb-4 [&>:not([data-vault-marquee])~:not([data-vault-marquee])]:mt-3",
+            "relative min-h-0 flex-1 overflow-auto px-4 pb-4 [&>:not([data-vault-marquee])~:not([data-vault-marquee])]:mt-3",
             viewMode === "tree" ? "pt-1.5" : "pt-0",
-            !isHostsSectionActive && "hidden",
             marqueeRect && "select-none",
           )}
           data-section="vault-host-list"
@@ -563,73 +1076,6 @@ export function VaultHostListSection({ ctx }: { ctx: VaultHostListSectionContext
               }}
             />
           )}
-                {viewMode !== "tree" && (
-                  <section className="space-y-2 pt-2">
-                    <div className="flex items-center gap-2 text-sm font-semibold">
-                      <button
-                        className={cn(
-                          "text-primary hover:underline transition-colors duration-150 rounded px-1 -mx-1",
-                          getDropTargetClasses({ kind: "root" }),
-                        )}
-                        onClick={() => setSelectedGroupPath(null)}
-                        onDragOver={(e) => {
-                          e.preventDefault();
-                          setDragOverDropTarget({ kind: "root" });
-                        }}
-                        onDragLeave={(e) => {
-                          const nextTarget = e.relatedTarget;
-                          if (isRelatedTargetInside(e.currentTarget, nextTarget)) {
-                            return;
-                          }
-                          setDragOverDropTarget((current) =>
-                            current?.kind === "root" ? null : current,
-                          );
-                        }}
-                        onDrop={(e) => {
-                          handleVaultRootDrop({
-                            dataTransfer: e.dataTransfer,
-                            preventDefault: () => e.preventDefault(),
-                            setDragOverDropTarget,
-                            moveGroup,
-                            moveHostToGroup,
-                            moveHostsToGroup,
-                            resetHostDragState,
-                          });
-                        }}
-                      >
-                        {t("vault.hosts.allHosts")}
-                      </button>
-                      {selectedGroupPath &&
-                        selectedGroupPath
-                          .split("/")
-                          .filter(Boolean)
-                          .map((part, idx, arr) => {
-                            const crumbPath = arr.slice(0, idx + 1).join("/");
-                            const isLast = idx === arr.length - 1;
-                            return (
-                              <span
-                                key={crumbPath}
-                                className="flex items-center gap-2"
-                              >
-                                <span className="text-muted-foreground">›</span>
-                                <button
-                                  className={cn(
-                                    isLast
-                                      ? "text-foreground font-semibold"
-                                      : "text-primary hover:underline",
-                                  )}
-                                  onClick={() =>
-                                    setSelectedGroupPath(crumbPath)
-                                  }
-                                >
-                                  {part}
-                                </button>
-                              </span>
-                            );
-                          })}
-                    </div>
-                  </section>
-                )}
                   {/* Pinned hosts section - only at root level */}
                   {viewMode !== "tree" && !selectedGroupPath && pinnedHosts.length > 0 && (
                     <section className="space-y-2 mb-4">
@@ -859,29 +1305,19 @@ export function VaultHostListSection({ ctx }: { ctx: VaultHostListSectionContext
 
                 {!shouldHideEmptyRootHostsSection && (
                 <section className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-semibold text-muted-foreground">
-                      {t("vault.nav.hosts")}
-                    </h3>
-                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                      <span>
-                        {t("vault.hosts.header.entries", { count: viewMode === "tree" ? treeViewHosts.length : visibleDisplayedHosts.length })}
-                      </span>
-                      <div className="bg-secondary/80 border border-border/70 rounded-md px-2 py-1 text-[11px]">
-                        {t("vault.hosts.header.live", { count: sessionCount })}
-                      </div>
-                    </div>
-                  </div>
-
                   {viewMode === "tree" ? (
                     <HostTreeView
+                      ref={treeViewRef}
                       groupTree={treeViewGroupTree}
                       hosts={treeViewHosts}
+                      selectedGroupPath={selectedGroupPath}
                       sortMode={sortMode}
                       expandedPaths={treeExpandedState.expandedPaths}
                       onTogglePath={treeExpandedState.togglePath}
                       onExpandAll={treeExpandedState.expandAll}
                       onCollapseAll={treeExpandedState.collapseAll}
+                      onExpandPaths={treeExpandedState.expandPaths}
+                      onCollapsePaths={treeExpandedState.collapsePaths}
                       onConnect={handleHostConnect}
                       onConnectRemoteDesktop={onConnectRemoteDesktop}
                       onOpenSystemRemoteDesktop={onOpenSystemRemoteDesktop}
@@ -991,5 +1427,7 @@ export function VaultHostListSection({ ctx }: { ctx: VaultHostListSectionContext
                   )}
                 </section>
                 )}
-        </div>;
+      </div>
+    </div>
+  );
 }

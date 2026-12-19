@@ -586,6 +586,7 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
   };
   const [isMoveHostsOpen, setIsMoveHostsOpen] = React.useState(false);
   const [moveTargetGroup, setMoveTargetGroup] = React.useState("");
+  const [viewModeDropdownOpen, setViewModeDropdownOpen] = React.useState(false);
   const [isSidebarResizing, setIsSidebarResizing] = React.useState(false);
   const [isNavCustomizeOpen, setIsNavCustomizeOpen] = React.useState(false);
   const pluginViewBadges = usePluginViewBadges((pluginVault?.pages?.length ?? 0) > 0);
@@ -992,7 +993,10 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
               </Button>
               {/* View mode, tag filter, and sort controls */}
               <div className="flex items-center gap-1 app-no-drag">
-                <Dropdown>
+                <Dropdown
+                  open={viewModeDropdownOpen}
+                  onOpenChange={setViewModeDropdownOpen}
+                >
                   <DropdownTrigger asChild>
                     <Button
                       variant="ghost"
@@ -1013,21 +1017,30 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
                     <Button
                       variant={viewMode === "grid" ? "secondary" : "ghost"}
                       className="w-full justify-start gap-2 h-9"
-                      onClick={() => setViewMode("grid")}
+                      onClick={() => {
+                        setViewMode("grid");
+                        setViewModeDropdownOpen(false);
+                      }}
                     >
                       <LayoutGrid size={14} /> {t("vault.view.grid")}
                     </Button>
                     <Button
                       variant={viewMode === "list" ? "secondary" : "ghost"}
                       className="w-full justify-start gap-2 h-9"
-                      onClick={() => setViewMode("list")}
+                      onClick={() => {
+                        setViewMode("list");
+                        setViewModeDropdownOpen(false);
+                      }}
                     >
                       <List size={14} /> {t("vault.view.list")}
                     </Button>
                     <Button
                       variant={viewMode === "tree" ? "secondary" : "ghost"}
                       className="w-full justify-start gap-2 h-9"
-                      onClick={() => setViewMode("tree")}
+                      onClick={() => {
+                        setViewMode("tree");
+                        setViewModeDropdownOpen(false);
+                      }}
                     >
                       <Network size={14} /> {t("vault.view.tree")}
                     </Button>
