@@ -24,13 +24,18 @@ import {
   shouldClearHostFocusOnBackgroundClick,
   type HostClickBehavior,
 } from "../../domain/hostClickBehavior";
-import type { GroupNode, Host } from "../../domain/models";
+import type { GroupConfig, GroupNode, Host } from "../../domain/models";
 import { VAULT_HOST_DRAG_IDS } from "../../domain/vaultHostDrag";
 import { cn } from "../../lib/utils";
 import { beginVaultHostCardDrag } from "./vaultHostDragImage";
 import { useVaultHostMarquee } from "./useVaultHostMarquee";
 import { VaultHostCard, type VaultHostCardPrimitives, type VaultHostCardSection } from "./VaultHostCard";
-import type { HostTreeViewHandle } from "../HostTreeView";
+import {
+  buildHostTreeGroupOrder,
+  sortHostTreeGroups,
+  type HostTreeSortMode,
+  type HostTreeViewHandle,
+} from "../HostTreeView";
 import {
   Tooltip,
   TooltipContent,
@@ -101,6 +106,8 @@ export const buildVaultTreeGroupBreadcrumb = (
 type VaultTreeGroupMenuProps = {
   parent: GroupNode;
   selectedGroupPath: string | null;
+  sortMode: HostTreeSortMode;
+  groupConfigs: GroupConfig[];
   onSelect: (path: string) => void;
   onClose: () => void;
 };
@@ -134,10 +141,21 @@ function VaultTreeGroupPopoverContent(
 function VaultTreeGroupMenu({
   parent,
   selectedGroupPath,
+  sortMode,
+  groupConfigs,
   onSelect,
   onClose,
 }: VaultTreeGroupMenuProps): React.ReactElement {
-  const children = Object.values(parent.children ?? {}) as GroupNode[];
+  const children = React.useMemo(() => {
+    const orderByPath = sortMode === 'manual'
+      ? buildHostTreeGroupOrder(groupConfigs)
+      : undefined;
+    return sortHostTreeGroups(
+      Object.values(parent.children ?? {}) as GroupNode[],
+      sortMode,
+      orderByPath,
+    );
+  }, [groupConfigs, parent, sortMode]);
   const [openChildPath, setOpenChildPath] = React.useState<string | null>(null);
   const openTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -266,6 +284,8 @@ function VaultTreeGroupMenu({
                 <VaultTreeGroupMenu
                   parent={child}
                   selectedGroupPath={selectedGroupPath}
+                  sortMode={sortMode as HostTreeSortMode}
+                  groupConfigs={groupConfigs}
                   onSelect={onSelect}
                   onClose={onClose}
                 />
@@ -882,6 +902,8 @@ export function VaultHostListSection({ ctx }: { ctx: VaultHostListSectionContext
                                   <VaultTreeGroupMenu
                                     parent={node}
                                     selectedGroupPath={selectedGroupPath}
+                                    sortMode={sortMode as HostTreeSortMode}
+                                    groupConfigs={groupConfigs}
                                     onSelect={setSelectedGroupPath}
                                     onClose={() => setOpenTreeTagPath(null)}
                                   />
