@@ -23,7 +23,7 @@ import {
 import { getEffectiveHostDistro, sanitizeHost } from "../../domain/host.ts";
 import type { GroupNode, Host } from "../../types.ts";
 import { DistroAvatar } from "../DistroAvatar.tsx";
-import { HostTreeView } from "../HostTreeView.tsx";
+import { HostTreeView, sortHostTreeGroups } from "../HostTreeView.tsx";
 import { Badge } from "../ui/badge.tsx";
 import { Button } from "../ui/button.tsx";
 import {
@@ -380,6 +380,23 @@ test("VaultHostListSection builds a breadcrumb label for nested group selections
   );
   assert.equal(buildVaultTreeGroupBreadcrumb(groups, "mix4"), null);
   assert.equal(buildVaultTreeGroupBreadcrumb(groups, "missing/child"), null);
+});
+
+test("VaultHostListSection group menu ordering matches the tree group ordering", () => {
+  const nodes: GroupNode[] = [
+    { name: "Zebra", path: "mix/zebra", hosts: [], children: {} },
+    { name: "Alpha", path: "mix/alpha", hosts: [], children: {} },
+    { name: "Middle", path: "mix/middle", hosts: [], children: {} },
+  ];
+
+  assert.deepEqual(
+    sortHostTreeGroups(nodes, "az").map((node) => node.name),
+    ["Alpha", "Middle", "Zebra"],
+  );
+  assert.deepEqual(
+    sortHostTreeGroups(nodes, "manual").map((node) => node.name),
+    ["Zebra", "Alpha", "Middle"],
+  );
 });
 
 test("VaultHostListSection uses the shared group tabs in list and grid views", () => {

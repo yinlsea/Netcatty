@@ -55,7 +55,7 @@ const getTreeGroupDropIntent = (
 const hasDragType = (dataTransfer: DataTransfer, type: string) =>
   Array.from(dataTransfer.types).includes(type);
 
-type HostTreeSortMode = 'manual' | 'az' | 'za' | 'newest' | 'oldest' | 'group' | 'ip';
+export type HostTreeSortMode = 'manual' | 'az' | 'za' | 'newest' | 'oldest' | 'group' | 'ip';
 
 export type VisibleHostTreeItem =
   | {
@@ -75,7 +75,7 @@ export type VisibleHostTreeItem =
     setSize: number;
   };
 
-const buildHostTreeGroupOrder = (groupConfigs: GroupConfig[]): Map<string, number> => (
+export const buildHostTreeGroupOrder = (groupConfigs: GroupConfig[]): Map<string, number> => (
   new Map(
     groupConfigs
       .filter((config) => typeof config.order === 'number' && Number.isFinite(config.order))
@@ -83,7 +83,7 @@ const buildHostTreeGroupOrder = (groupConfigs: GroupConfig[]): Map<string, numbe
   )
 );
 
-const sortHostTreeGroups = (
+export const sortHostTreeGroups = (
   nodes: GroupNode[],
   sortMode: HostTreeSortMode,
   orderByPath?: ReadonlyMap<string, number>,
